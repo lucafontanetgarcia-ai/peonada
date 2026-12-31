@@ -77,3 +77,5 @@ a.download{display:grid;place-items:center;color:inherit;text-decoration:none}
 @media (min-width:860px){main{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:40px;align-items:start}.day{position:sticky;top:16px;padding:44px 28px 28px}.timer{font-size:clamp(84px,9.4vw,112px)}}
 @media (prefers-color-scheme:dark){.tabs button[aria-pressed=true]{background:var(--vis);color:var(--ink)}.tabs button[aria-pressed=true]:focus-visible{outline-color:var(--ink)}}
 footer{max-width:1040px;margin:28px auto 0;font-size:14px}footer a{color:var(--muted)}main a{color:inherit}
+.install{margin-left:auto;min-height:44px;padding:6px 14px;border:1.5px solid var(--input);border-radius:10px;background:none;font-weight:700}
+#install-dialog ol{padding-left:22px;margin:14px 0}#install-dialog li{margin-bottom:8px}.buttons.one{grid-template-columns:1fr}

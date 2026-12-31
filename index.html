@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="top"><img src="icon.svg" alt="" width="28" height="28"><h1>Peonada</h1></header>
+<header class="top"><img src="icon.svg" alt="" width="28" height="28"><h1>Peonada</h1><button type="button" class="install" id="install" hidden>Instalar app</button></header>
 <p id="problem" class="problem" role="alert" hidden></p>
 <main>
   <section class="day" id="day" data-state="idle" aria-label="Jornada">
@@ -71,6 +71,17 @@
 </main>
 <footer><a href="privacidad.html">Privacidad</a></footer>
 <p id="toast" class="toast" role="status"></p>
+
+<dialog id="install-dialog" aria-labelledby="id-title">
+  <h2 id="id-title">Instalar Peonada</h2>
+  <ol>
+    <li>Abre esta página en Safari.</li>
+    <li>Pulsa <b>Compartir</b>, el cuadrado con una flecha hacia arriba. Si no lo ves, está en el menú de los tres puntos.</li>
+    <li>Elige <b>Añadir a pantalla de inicio</b> y pulsa <b>Añadir</b>.</li>
+  </ol>
+  <p>Usa siempre el icono nuevo: lo que apuntes en Safari no pasa a la app instalada.</p>
+  <div class="buttons one"><button type="button" class="main" data-close>Entendido</button></div>
+</dialog>
 
 <dialog id="client-dialog" aria-labelledby="cd-title">
   <form id="client-form" novalidate>

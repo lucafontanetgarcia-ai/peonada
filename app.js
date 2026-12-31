@@ -229,6 +229,18 @@
 
   addEventListener('storage', e => { if (e.key === KEY || e.key === null) { state = load(); render(); } renderGoogle(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+  // Instalación: Android y PC usan la ventana del navegador; en iPhone solo se puede desde Compartir.
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let installer = null;
+  const renderInstall = () => { $('install').hidden = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true || !(installer || ios); };
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; renderInstall(); });
+  addEventListener('appinstalled', () => { installer = null; renderInstall(); toast('Peonada instalada. Ábrela desde su icono.'); });
+  $('install').addEventListener('click', () => {
+    if (!installer) return $('install-dialog').showModal();
+    installer.prompt(); installer = null; renderInstall();
+  });
+  renderInstall();
+
   render(); renderGoogle(); setInterval(tick, 1000);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

@@ -51,6 +51,10 @@
   function mark(keys) { const p = { ...config().pending }; for (const k of keys) p[k] = Math.random(); save({ pending: p }); }
   const pending = () => Object.keys(config().pending || {}).map(Number);
 
+  async function readRows(id, title) {
+    const a1 = encodeURIComponent(`'${title.replace(/'/g, "''")}'!A7:I`);
+    return (await api(`${SHEETS}/${id}/values/${a1}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`)).values || [];
+  }
   async function run(getState) {
     const { id, changed } = await openBook(), device = config().device || Math.random().toString(36).slice(2, 10);
     save({ device });
@@ -58,17 +62,17 @@
     let meta = await api(`${SHEETS}/${id}${META}`);
     save({ url: meta.spreadsheetUrl });
     do {
-      const key = pending()[0], stamp = key && config().pending[key], requests = [];
+      const key = pending()[0], stamp = key && config().pending[key], requests = []; let empty = true;
       const props = meta.sheets.map(s => s.properties), sheet = props.find(p => p.sheetId === key);
       if (key) {
         const own = S.ownRows(getState(), key, device);
-        const a1 = sheet && encodeURIComponent(`'${sheet.title.replace(/'/g, "''")}'!A7:I`);
-        const old = sheet ? (await api(`${SHEETS}/${id}/values/${a1}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`)).values : [];
-        const rows = S.mergeRows(old, own, device);
+        const rows = S.mergeRows(sheet ? await readRows(id, sheet.title) : [], own, device);
+        empty = !rows.length;
         requests.push(...S.monthRequests(key, rows, sheet, props.map(p => p.title)));
       }
+      for (const p of props) if (empty && p.sheetId !== key && S.isMonth(p.sheetId)) empty = !(await readRows(id, p.title)).some(r => r[5] > 0);
       const added = requests[0]?.addSheet?.properties;
-      requests.push(...S.homeRequests(added ? [...props, added] : props, meta.sheets.find(s => s.properties.sheetId === 0)));
+      requests.push(...S.homeRequests(added ? [...props, added] : props, meta.sheets.find(s => s.properties.sheetId === 0), empty));
       await api(`${SHEETS}/${id}:batchUpdate`, 'POST', { requests });
       // Si la jornada cambió durante el envío, el mes sigue pendiente.
       const p = { ...config().pending }; if (key && p[key] === stamp) delete p[key]; save({ pending: p });
