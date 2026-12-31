@@ -69,7 +69,7 @@
     const id = 0, out = [], list = months.filter(m => isMonth(m.sheetId)).sort((a, b) => a.sheetId - b.sheetId), end = FIRST + Math.max(1, list.length);
     const need = Math.max(home?.properties?.gridProperties?.rowCount || 0, 60, end + 10), old = home?.charts?.some(c => c.chartId === 1);
     const src = c => ({ sourceRange: { sources: [range(id, 5, end, c, c + 1)] } });
-    const spec = { title: 'Horas por mes', fontName: 'Roboto', titleTextFormat: { bold: true, fontSize: 14, foregroundColorStyle: { rgbColor: INK } }, basicChart: { chartType: 'COLUMN', legendPosition: 'NO_LEGEND', headerCount: 1,
+    const spec = { title: 'Horas por mes', fontName: 'Roboto', titleTextFormat: { bold: true, fontSize: 14, foregroundColorStyle: { rgbColor: INK } }, basicChart: { chartType: 'COLUMN', legendPosition: 'NO_LEGEND', headerCount: 1, axis: [{ position: 'LEFT_AXIS', viewWindowOptions: { viewWindowMode: 'EXPLICIT', viewWindowMin: 0 } }],
       domains: [{ domain: src(0) }], series: [{ series: src(2), targetAxis: 'LEFT_AXIS', colorStyle: { rgbColor: INK } }] } };
     if (!home) out.push({ addSheet: { properties: { sheetId: id, title: 'Resumen', index: 0 } } });
     if (!old) out.push({ updateSheetProperties: { properties: { sheetId: id, title: 'Resumen', gridProperties: { rowCount: need, columnCount: 12, frozenRowCount: 2, hideGridlines: true }, tabColorStyle: { rgbColor: INK } },
