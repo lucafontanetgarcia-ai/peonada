@@ -1,7 +1,7 @@
 /* Acceso a Google. La app solo puede ver la hoja que ella misma crea (permiso drive.file). */
 (() => {
   'use strict';
-  const S = window.Sheets, ID = window.PEONADA_GOOGLE_CLIENT_ID, KEY = 'peonada.google';
+  const S = window.Sheets, ID = window.PEONADA_GOOGLE_CLIENT_ID, KEY = 'peonada.google', NAME = 'Mis jornadas (Cobrahoras)';
   const SCOPE = 'https://www.googleapis.com/auth/drive.file', DRIVE = 'https://www.googleapis.com/drive/v3', SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
   let token = '', expires = 0, busy = null;
   const config = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
@@ -38,9 +38,12 @@
     if (config().email !== me) save({ email: me, id: null });
     const q = encodeURIComponent("appProperties has { key='peonada' and value='1' } and trashed=false");
     // Buscar siempre permite que móvil y PC usen la misma hoja, y detecta si se ha borrado.
-    let id = (await api(`${DRIVE}/files?q=${q}&orderBy=createdTime&pageSize=1&fields=files(id)`)).files[0]?.id;
+    const file = (await api(`${DRIVE}/files?q=${q}&orderBy=createdTime&pageSize=1&fields=files(id,name)`)).files[0];
+    let id = file?.id;
+    // Nombre anterior de la app; si el usuario le puso otro nombre, se respeta.
+    if (file?.name === 'Mis jornadas (Peonada)') await api(`${DRIVE}/files/${id}?fields=id`, 'PATCH', { name: NAME });
     if (!id) {
-      id = (await api(`${DRIVE}/files?fields=id`, 'POST', { name: 'Mis jornadas (Peonada)', mimeType: 'application/vnd.google-apps.spreadsheet', appProperties: { peonada: '1' } })).id;
+      id = (await api(`${DRIVE}/files?fields=id`, 'POST', { name: NAME, mimeType: 'application/vnd.google-apps.spreadsheet', appProperties: { peonada: '1' } })).id;
       await api(`${SHEETS}/${id}:batchUpdate`, 'POST', { requests: [S.localeRequest(Intl.DateTimeFormat().resolvedOptions().timeZone)] });
     }
     // Si la hoja es nueva o es otra, hay que volver a enviar todos los meses.
@@ -52,13 +55,14 @@
   const pending = () => Object.keys(config().pending || {}).map(Number);
 
   async function readRows(id, title) {
-    const a1 = encodeURIComponent(`'${title.replace(/'/g, "''")}'!A7:I`);
-    return (await api(`${SHEETS}/${id}/values/${a1}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`)).values || [];
+    const a1 = encodeURIComponent(`'${title.replace(/'/g, "''")}'!A6:J`);
+    return S.parseTab((await api(`${SHEETS}/${id}/values/${a1}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`)).values);
   }
   async function run(getState) {
     const { id, changed } = await openBook(), device = config().device || Math.random().toString(36).slice(2, 10);
     save({ device });
-    if (changed) { mark(new Set(getState().sessions.map(s => S.monthKey(s.start)))); save({ id }); }
+    // layout: al estrenar las columnas nuevas se reenvían los meses de este dispositivo.
+    if (changed || config().layout !== 2) { mark(new Set(getState().sessions.map(s => S.monthKey(s.start)))); save({ id, layout: 2 }); }
     let meta = await api(`${SHEETS}/${id}${META}`);
     save({ url: meta.spreadsheetUrl });
     do {
@@ -66,11 +70,11 @@
       const props = meta.sheets.map(s => s.properties), sheet = props.find(p => p.sheetId === key);
       if (key) {
         const own = S.ownRows(getState(), key, device);
-        const rows = S.mergeRows(sheet ? await readRows(id, sheet.title) : [], own, device);
+        const old = sheet && await readRows(id, sheet.title), rows = S.mergeRows(old?.rows, own, device);
         empty = !rows.length;
-        requests.push(...S.monthRequests(key, rows, sheet, props.map(p => p.title)));
+        requests.push(...S.monthRequests(key, rows, sheet, props.map(p => p.title), old?.current));
       }
-      for (const p of props) if (empty && p.sheetId !== key && S.isMonth(p.sheetId)) empty = !(await readRows(id, p.title)).some(r => r[5] > 0);
+      for (const p of props) if (empty && p.sheetId !== key && S.isMonth(p.sheetId)) empty = !(await readRows(id, p.title)).rows.some(r => r[6] > 0);
       const added = requests[0]?.addSheet?.properties;
       requests.push(...S.homeRequests(added ? [...props, added] : props, meta.sheets.find(s => s.properties.sheetId === 0), empty));
       await api(`${SHEETS}/${id}:batchUpdate`, 'POST', { requests });

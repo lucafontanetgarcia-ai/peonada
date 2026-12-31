@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Peonada</title>
-<meta name="description" content="Cuenta tus horas de trabajo por cliente.">
+<title>Cobrahoras</title>
+<meta name="description" content="Cuenta y cobra tus horas de trabajo por cliente y proyecto.">
 <meta name="theme-color" content="#14213d">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="top"><img src="icon.svg" alt="" width="28" height="28"><h1>Peonada</h1><button type="button" class="install" id="install" hidden>Instalar app</button></header>
+<header class="top"><img src="icon.svg" alt="" width="28" height="28"><h1>Cobrahoras</h1><button type="button" class="install" id="install" hidden>Instalar app</button></header>
 <p id="problem" class="problem" role="alert" hidden></p>
 <main>
   <section class="day" id="day" data-state="idle" aria-label="Jornada">
@@ -27,6 +27,10 @@
         <label for="client">Cliente</label>
         <select id="client"></select>
       </div>
+      <div class="field grow">
+        <label for="project">Proyecto</label>
+        <select id="project"></select>
+      </div>
       <div class="field rate">
         <label for="rate">Tarifa (€/h)</label>
         <input id="rate" inputmode="decimal" autocomplete="off" aria-describedby="rate-error">
@@ -35,6 +39,8 @@
       <div class="links">
         <button type="button" class="link" id="add-client">Añadir cliente</button>
         <button type="button" class="link" id="edit-client">Editar cliente</button>
+        <button type="button" class="link" id="add-project">Añadir proyecto</button>
+        <button type="button" class="link" id="edit-project">Editar proyecto</button>
       </div>
     </div>
 
@@ -59,6 +65,7 @@
       <button type="button" class="arrow" id="next" aria-label="Periodo siguiente">›</button>
     </div>
     <div class="total"><strong id="total-time"></strong><span id="total-pay"></span></div>
+    <div id="split"></div>
     <div id="list"></div>
     <div class="google">
       <p id="g-status" role="status"></p>
@@ -73,7 +80,7 @@
 <p id="toast" class="toast" role="status"></p>
 
 <dialog id="install-dialog" aria-labelledby="id-title">
-  <h2 id="id-title">Instalar Peonada</h2>
+  <h2 id="id-title">Instalar Cobrahoras</h2>
   <ol>
     <li>En Chrome, pulsa <b>Compartir</b>, el cuadrado con una flecha hacia arriba, junto a la dirección de la página.</li>
     <li>Elige <b>Añadir a pantalla de inicio</b>. Si no sale, baja por la lista o pulsa <b>Más</b>.</li>
@@ -94,10 +101,24 @@
   </form>
 </dialog>
 
+<dialog id="project-dialog" aria-labelledby="pd-title">
+  <form id="project-form" novalidate>
+    <h2 id="pd-title"></h2>
+    <p class="hint" id="p-client"></p>
+    <div class="field"><label for="p-name">Nombre</label><input id="p-name" maxlength="80" autocomplete="off"></div>
+    <div class="field"><label for="p-rate">Tarifa propia (€/h), opcional</label><input id="p-rate" inputmode="decimal" autocomplete="off" aria-describedby="p-hint"></div>
+    <p class="hint" id="p-hint"></p>
+    <p class="error" id="p-error" role="alert"></p>
+    <div class="buttons"><button type="submit" class="main">Guardar proyecto</button><button type="button" class="second" data-close>Cancelar</button></div>
+    <button type="button" class="link danger" id="p-remove">Quitar de la lista</button>
+  </form>
+</dialog>
+
 <dialog id="session-dialog" aria-labelledby="sd-title">
   <form id="session-form" novalidate>
     <h2 id="sd-title">Corregir jornada</h2>
     <div class="field"><label for="s-client">Cliente</label><select id="s-client"></select></div>
+    <div class="field"><label for="s-project">Proyecto</label><select id="s-project"></select></div>
     <div class="field"><label for="s-start">Entrada</label><input id="s-start" type="datetime-local"></div>
     <div class="field"><label for="s-end">Salida</label><input id="s-end" type="datetime-local"></div>
     <div class="pair">

@@ -3,7 +3,7 @@
   'use strict';
   const MIN = 60000;
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const empty = () => ({ v: 1, clients: [], sessions: [], active: null, selected: null });
+  const empty = () => ({ v: 1, clients: [], projects: [], sessions: [], active: null, selected: null });
 
   function pauseMs(j, now) {
     const end = j.end ?? now;
@@ -15,11 +15,12 @@
   const pay = (j, now) => Math.round(minutes(j, now) * j.rate / 60);
   const isPaused = j => !!j && j.breaks.some(b => b.end == null);
 
-  function start(state, clientId, now) {
+  function start(state, clientId, now, projectId) {
     if (state.active) throw new Error('Ya hay una jornada en marcha.');
     const c = state.clients.find(x => x.id === clientId && !x.archived);
     if (!c) throw new Error('Elige un cliente para empezar.');
-    return { ...state, active: { id: newId(), clientId: c.id, client: c.name, rate: c.rate, start: now, end: null, breaks: [] } };
+    const p = state.projects.find(x => x.id === projectId && x.clientId === c.id && !x.archived);
+    return { ...state, active: { id: newId(), clientId: c.id, client: c.name, ...(p && { projectId: p.id, project: p.name }), rate: p?.rate ?? c.rate, start: now, end: null, breaks: [] } };
   }
   function togglePause(state, now) {
     const a = state.active;
@@ -53,7 +54,26 @@
     return { ...state, clients, selected: clients.find(c => !c.archived)?.id ?? null };
   }
 
-  function editSession(state, id, { clientId, rate, start, end, pauseMin }, now) {
+  // Un proyecto pertenece a un cliente. Con rate null usa la tarifa del cliente.
+  function saveProject(state, { id, clientId, name, rate = null }) {
+    name = name.trim().replace(/\s+/g, ' ');
+    if (!name) throw new Error('Escribe el nombre del proyecto.');
+    if (rate !== null && !Number.isInteger(rate)) throw new Error('Escribe una tarifa válida, por ejemplo 18,50, o déjala vacía.');
+    if (!state.clients.some(c => c.id === clientId)) throw new Error('Ese cliente ya no existe.');
+    if (state.projects.some(p => p.id !== id && p.clientId === clientId && !p.archived && p.name.toLowerCase() === name.toLowerCase()))
+      throw new Error('Este cliente ya tiene un proyecto con ese nombre.');
+    if (id) return { ...state, projects: state.projects.map(p => p.id === id ? { ...p, name, rate } : p) };
+    const p = { id: newId(), clientId, name, rate, archived: false };
+    return selectProject({ ...state, projects: [...state.projects, p] }, clientId, p.id);
+  }
+  const selectProject = (state, clientId, projectId) => ({ ...state, clients: state.clients.map(c => c.id === clientId ? { ...c, project: projectId || null } : c) });
+  function archiveProject(state, id) {
+    if (state.active?.projectId === id) throw new Error('Finaliza antes la jornada de este proyecto.');
+    const p = state.projects.find(x => x.id === id);
+    return p ? selectProject({ ...state, projects: state.projects.map(x => x.id === id ? { ...x, archived: true } : x) }, p.clientId, null) : state;
+  }
+
+  function editSession(state, id, { clientId, projectId, rate, start, end, pauseMin }, now) {
     const old = state.sessions.find(s => s.id === id);
     if (!old) throw new Error('Esa jornada ya no existe.');
     if (!Number.isFinite(start) || !Number.isFinite(end)) throw new Error('Completa la entrada y la salida.');
@@ -69,7 +89,9 @@
       breaks = pauseMin ? [{ start: mid, end: mid + pauseMin * MIN }] : [];
     }
     const c = state.clients.find(x => x.id === clientId);
-    const next = { ...old, clientId, client: c && clientId !== old.clientId ? c.name : old.client, rate, start, end, breaks };
+    const { projectId: oldProject, project: oldName, ...rest } = old, same = clientId === old.clientId && projectId === oldProject;
+    const project = !projectId ? null : same ? oldName : state.projects.find(p => p.id === projectId && p.clientId === clientId)?.name;
+    const next = { ...rest, clientId, client: c && clientId !== old.clientId ? c.name : old.client, ...(project && { projectId, project }), rate, start, end, breaks };
     return { ...state, sessions: state.sessions.map(s => s.id === id ? next : s) };
   }
   const removeSession = (state, id) => ({ ...state, sessions: state.sessions.filter(s => s.id !== id) });
@@ -92,6 +114,14 @@
     return { from, to, list, minutes: list.reduce((t, s) => t + minutes(s), 0), pay: list.reduce((t, s) => t + pay(s), 0) };
   }
 
+  // Agrupa [cliente, proyecto, tiempo, importe] por cliente y, dentro, por proyecto. Lo más cobrado, primero.
+  function breakdown(items) {
+    const clients = new Map(), add = (map, name, t, e) => { const x = map.get(name) || { name, time: 0, pay: 0, projects: new Map() }; x.time += t; x.pay += e; map.set(name, x); return x; };
+    for (const [client, project, t, e] of items) add(add(clients, client, t, e).projects, project || '', t, e);
+    const sorted = map => [...map.values()].sort((a, b) => b.pay - a.pay || b.time - a.time);
+    return sorted(clients).map(c => ({ ...c, projects: c.projects.size === 1 && c.projects.has('') ? [] : sorted(c.projects) }));
+  }
+
   function parseRate(text) {
     let t = String(text).trim().replace(/[€\s]/g, '');
     if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
@@ -108,13 +138,13 @@
     const cell = v => { v = String(v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
     const day = t => { const d = new Date(t); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
     const hour = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-    const rows = [['Fecha', 'Cliente', 'Entrada', 'Salida', 'Fecha de salida', 'Pausa (min)', 'Horas', 'Tarifa (€/h)', 'Importe (€)']];
+    const rows = [['Fecha', 'Cliente', 'Proyecto', 'Entrada', 'Salida', 'Fecha de salida', 'Pausa (min)', 'Horas', 'Tarifa (€/h)', 'Importe (€)']];
     for (const s of [...list].sort((a, b) => a.start - b.start))
-      rows.push([day(s.start), cell(s.client), hour(s.start), hour(s.end), day(s.end), Math.round(pauseMs(s) / MIN), dec(minutes(s) / 60), dec(s.rate / 100), dec(pay(s) / 100)]);
+      rows.push([day(s.start), cell(s.client), cell(s.project || ''), hour(s.start), hour(s.end), day(s.end), Math.round(pauseMs(s) / MIN), dec(minutes(s) / 60), dec(s.rate / 100), dec(pay(s) / 100)]);
     return '\ufeff' + rows.map(r => r.join(';')).join('\r\n') + '\r\n';
   }
 
-  root.Core = { MIN, empty, pauseMs, workedMs, minutes, pay, isPaused, start, togglePause, finish, saveClient, archiveClient,
+  root.Core = { MIN, empty, pauseMs, workedMs, minutes, pay, isPaused, start, togglePause, finish, saveClient, archiveClient, saveProject, selectProject, archiveProject, breakdown,
     editSession, removeSession, range, shift, summary, parseRate, duration, clock, dec, toCsv };
   if (typeof module !== 'undefined') module.exports = root.Core;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

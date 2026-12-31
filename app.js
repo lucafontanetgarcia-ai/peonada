@@ -15,7 +15,7 @@
       if (!raw) return C.empty();
       const s = JSON.parse(raw);
       if (!Array.isArray(s.clients) || !Array.isArray(s.sessions)) throw new Error('formato');
-      return s;
+      return { ...s, projects: s.projects || [] };
     } catch {
       // No se sobrescribe lo que haya guardado: se bloquea y se avisa.
       blocked = true;
@@ -52,11 +52,15 @@
     return el('div', 'strip', bar, el('div', 'ends', el('span', '', hhmm(j.start)), el('span', '', pause ? `Pausa: ${C.duration(pause)}` : ''), el('span', '', j.end ? hhmm(end) : 'ahora')));
   }
 
-  function options(select, extra) {
-    const list = state.clients.filter(c => !c.archived).map(c => [c.id, c.name]);
-    if (extra && !list.some(o => o[0] === extra[0])) list.push(extra);
+  const projectsOf = clientId => state.projects.filter(p => p.clientId === clientId && !p.archived);
+  const chosen = () => { const c = state.clients.find(x => x.id === $('client').value); return { c, p: c && projectsOf(c.id).find(p => p.id === c.project) }; };
+  function options(select, list, extra) {
+    if (extra?.[0] && !list.some(o => o[0] === extra[0])) list = [...list, extra];
     select.replaceChildren(...list.map(([v, t]) => { const o = el('option', '', t); o.value = v; return o; }));
   }
+
+  const clientList = () => state.clients.filter(c => !c.archived).map(c => [c.id, c.name]);
+  const projectList = clientId => [['', 'Sin proyecto'], ...projectsOf(clientId).map(p => [p.id, p.name])];
 
   function tick() {
     const now = Date.now(), a = state.active;
@@ -65,7 +69,7 @@
     $('strip').replaceChildren(...(a ? [strip(a, now)] : []));
     const d = C.summary(state, 'day', now), here = a && a.start >= d.from && a.start < d.to;
     $('today').textContent = C.duration(d.minutes + (here ? C.minutes(a, now) : 0));
-    document.title = a ? `${$('timer').textContent} Peonada` : 'Peonada';
+    document.title = a ? `${$('timer').textContent} Cobrahoras` : 'Cobrahoras';
     if (rendered !== new Date(now).toDateString()) renderSummary();
   }
 
@@ -73,11 +77,15 @@
     const a = state.active, clients = state.clients.filter(c => !c.archived);
     const mode = !a ? 'idle' : C.isPaused(a) ? 'paused' : 'working', sel = clients.find(c => c.id === state.selected) || clients[0];
     $('day').dataset.state = mode;
-    $('state').textContent = a ? `${mode === 'paused' ? 'En pausa' : 'Trabajando'} para ${a.client}` : clients.length ? 'Sin jornada en marcha' : 'Añade tu primer cliente para empezar a contar horas.';
+    $('state').textContent = a ? `${mode === 'paused' ? 'En pausa' : 'Trabajando'} para ${a.client}${a.project ? `, ${a.project}` : ''}` : clients.length ? 'Sin jornada en marcha' : 'Añade tu primer cliente para empezar a contar horas.';
     $('setup').hidden = !!a;
     $('client').parentElement.hidden = $('rate').parentElement.hidden = $('edit-client').hidden = !clients.length;
-    options($('client')); $('client').value = sel?.id ?? '';
-    if (document.activeElement !== $('rate')) { $('rate').value = sel ? C.dec(sel.rate / 100) : ''; $('rate-error').textContent = ''; }
+    options($('client'), clientList()); $('client').value = sel?.id ?? '';
+    const { p } = chosen(), projects = sel ? projectsOf(sel.id) : [];
+    options($('project'), projectList(sel?.id)); $('project').value = p?.id ?? '';
+    $('project').parentElement.hidden = !projects.length; $('setup').classList.toggle('projects', !!projects.length);
+    $('add-project').hidden = !sel; $('edit-project').hidden = !p;
+    if (document.activeElement !== $('rate')) { $('rate').value = sel ? C.dec((p?.rate ?? sel.rate) / 100) : ''; $('rate-error').textContent = ''; }
     $('start').hidden = !!a || !clients.length; $('pause').hidden = $('finish').hidden = !a;
     $('add-client').className = clients.length ? 'link' : 'main';
     $('pause').textContent = mode === 'paused' ? 'Reanudar' : 'Pausa';
@@ -91,6 +99,13 @@
     const last = new Date(to); last.setDate(last.getDate() - 1);
     return `${f(d, { day: 'numeric', month: 'short' })} al ${f(last, { day: 'numeric', month: 'short', year: 'numeric' })}`;
   }
+  // Total por cliente y proyecto del periodo; solo aporta algo si hay proyectos.
+  function renderSplit(list) {
+    if (!list.some(j => j.project)) return $('split').replaceChildren();
+    const line = (cls, name, x) => el('div', `row ${cls}`, el('b', '', name), el('span', '', `${C.duration(x.time)}, ${euro(x.pay)}`));
+    $('split').replaceChildren(el('h3', '', 'Por proyecto'), ...C.breakdown(list.map(j => [j.client, j.project, C.minutes(j), C.pay(j)]))
+      .map(c => el('div', 'split', line('', c.name, c), ...c.projects.map(p => line('sub', p.name || 'Sin proyecto', p)))));
+  }
   function renderSummary() {
     rendered = new Date().toDateString();
     const s = C.summary(state, kind, at);
@@ -98,7 +113,7 @@
     $('period').textContent = periodName(s.from, s.to);
     $('next').disabled = s.to > Date.now();
     $('total-time').textContent = C.duration(s.minutes); $('total-pay').textContent = euro(s.pay);
-    $('csv').disabled = !s.list.length;
+    $('csv').disabled = !s.list.length; renderSplit(s.list);
     if (!s.list.length) { $('list').replaceChildren(el('p', 'empty', 'No hay jornadas terminadas en este periodo.')); return; }
     const out = []; let day = '';
     for (const j of s.list) {
@@ -109,26 +124,28 @@
         out.push(el('div', 'group', el('span', '', new Date(j.start).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'short' })), el('span', '', C.duration(min))));
       }
       const b = el('button', 'item', el('div', 'row', el('b', '', j.client), el('span', '', C.duration(C.minutes(j)))),
+        ...(j.project ? [el('div', 'project', j.project)] : []),
         el('div', 'row meta', el('span', '', `${euro(j.rate)}/h`), el('span', '', euro(C.pay(j)))), strip(j));
       b.type = 'button'; b.title = 'Corregir jornada'; b.addEventListener('click', () => openSession(j.id)); out.push(b);
     }
     $('list').replaceChildren(...out);
   }
 
-  // Tarifa del cliente elegido. Devuelve false si lo escrito no vale.
+  // Tarifa del proyecto elegido o, si no hay, la del cliente. Devuelve false si lo escrito no vale.
   function saveRate() {
-    const c = state.clients.find(x => x.id === $('client').value); if (!c) return true;
+    const { c, p } = chosen(); if (!c) return true;
     const rate = C.parseRate($('rate').value);
     if (!Number.isInteger(rate)) { $('rate-error').textContent = 'Escribe una tarifa válida, por ejemplo 18,50.'; return false; }
     $('rate-error').textContent = '';
-    return rate === c.rate || attempt(() => commit(s => C.saveClient(s, { id: c.id, name: c.name, rate })));
+    return rate === (p?.rate ?? c.rate) || attempt(() => commit(s => p ? C.saveProject(s, { ...p, rate }) : C.saveClient(s, { id: c.id, name: c.name, rate })));
   }
   $('rate').addEventListener('change', saveRate);
   $('client').addEventListener('change', e => { const id = e.target.value; attempt(() => commit(s => ({ ...s, selected: id }))); });
+  $('project').addEventListener('change', e => { const id = e.target.value, c = $('client').value; attempt(() => commit(s => C.selectProject(s, c, id))); });
   $('start').addEventListener('click', () => {
-    const now = Date.now(), id = $('client').value;
+    const now = Date.now(), id = $('client').value, project = $('project').value;
     if (!saveRate()) return $('rate').focus();
-    attempt(() => commit(s => C.start(s, id, now)));
+    attempt(() => commit(s => C.start(s, id, now, project)));
   });
   $('pause').addEventListener('click', () => { const now = Date.now(), want = !C.isPaused(state.active); attempt(() => commit(s => {
     if (s.active && C.isPaused(s.active) === want) return s; return C.togglePause(s, now); })); });
@@ -160,20 +177,54 @@
     try { commit(s => C.archiveClient(s, editing)); $('client-dialog').close(); } catch (x) { $('c-error').textContent = x.message; }
   });
 
+  let owner = null;
+  function openProject(p) {
+    const { c } = chosen(); if (!c) return;
+    editing = p?.id; owner = c.id; $('pd-title').textContent = p ? 'Editar proyecto' : 'Nuevo proyecto'; $('p-client').textContent = `Cliente: ${c.name}`;
+    $('p-name').value = p?.name ?? ''; $('p-rate').value = p?.rate != null ? C.dec(p.rate / 100) : ''; $('p-error').textContent = '';
+    $('p-hint').textContent = `Si la dejas vacía, se usa la del cliente: ${euro(c.rate)}/h.`;
+    $('p-remove').hidden = !p; $('project-dialog').showModal(); $('p-name').focus();
+  }
+  $('add-project').addEventListener('click', () => openProject());
+  $('edit-project').addEventListener('click', () => openProject(chosen().p));
+  $('project-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const text = $('p-rate').value.trim();
+    try { commit(s => C.saveProject(s, { id: editing, clientId: owner, name: $('p-name').value, rate: text ? C.parseRate(text) : null })); $('project-dialog').close(); }
+    catch (x) { $('p-error').textContent = x.message; }
+  });
+  $('p-remove').addEventListener('click', () => {
+    if (!confirm('¿Quitar este proyecto de la lista? Sus jornadas se conservan en el resumen.')) return;
+    try { commit(s => C.archiveProject(s, editing)); $('project-dialog').close(); } catch (x) { $('p-error').textContent = x.message; }
+  });
+
   const local = t => { const d = new Date(t); return new Date(t - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
   function openSession(id) {
     const j = state.sessions.find(s => s.id === id); if (!j) return;
-    editing = j; options($('s-client'), [j.clientId, j.client]); $('s-client').value = j.clientId;
+    editing = j; options($('s-client'), clientList(), [j.clientId, j.client]); $('s-client').value = j.clientId; sessionProjects();
     $('s-start').value = local(j.start); $('s-end').value = local(j.end);
     $('s-pause').value = Math.round(C.pauseMs(j) / C.MIN); $('s-rate').value = C.dec(j.rate / 100); $('s-error').textContent = '';
     $('session-dialog').showModal();
   }
+  function sessionProjects() {
+    const j = editing, id = $('s-client').value, mine = id === j.clientId;
+    options($('s-project'), projectList(id), mine && [j.projectId, j.project]); $('s-project').value = mine ? j.projectId ?? '' : '';
+    $('s-project').parentElement.hidden = $('s-project').options.length < 2;
+  }
+  // Al cambiar de cliente o proyecto se propone su tarifa; si se vuelve al original, la que tenía la jornada.
+  function sessionRate() {
+    const j = editing, c = state.clients.find(x => x.id === $('s-client').value), p = state.projects.find(x => x.id === $('s-project').value);
+    const rate = c?.id === j.clientId && (p?.id ?? '') === (j.projectId ?? '') ? j.rate : p?.rate ?? c?.rate;
+    if (rate != null) $('s-rate').value = C.dec(rate / 100);
+  }
+  $('s-client').addEventListener('change', () => { sessionProjects(); sessionRate(); });
+  $('s-project').addEventListener('change', sessionRate);
   // Si no se toca la hora, se conservan los segundos originales.
   const time = (id, old) => $(id).value === local(old) ? old : new Date($(id).value).getTime();
   $('session-form').addEventListener('submit', e => {
     e.preventDefault();
     const p = $('s-pause').value.trim() || '0', j = editing;
-    const values = { clientId: $('s-client').value, rate: C.parseRate($('s-rate').value), start: time('s-start', j.start), end: time('s-end', j.end), pauseMin: /^\d+$/.test(p) ? +p : NaN };
+    const values = { clientId: $('s-client').value, projectId: $('s-project').value || undefined, rate: C.parseRate($('s-rate').value), start: time('s-start', j.start), end: time('s-end', j.end), pauseMin: /^\d+$/.test(p) ? +p : NaN };
     try {
       commit(s => C.editSession(s, j.id, values, Date.now())); $('session-dialog').close();
       const n = state.sessions.find(s => s.id === j.id); toast(`Cambios guardados: ${C.duration(C.minutes(n))}, ${euro(C.pay(n))}`);
@@ -234,7 +285,7 @@
   let installer = null;
   const renderInstall = () => { $('install').hidden = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true || !(installer || ios); };
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; renderInstall(); });
-  addEventListener('appinstalled', () => { installer = null; renderInstall(); toast('Peonada instalada. Ábrela desde su icono.'); });
+  addEventListener('appinstalled', () => { installer = null; renderInstall(); toast('Cobrahoras instalada. Ábrela desde su icono.'); });
   $('install').addEventListener('click', () => {
     if (!installer) return $('install-dialog').showModal();
     installer.prompt(); installer = null; renderInstall();
@@ -242,5 +293,11 @@
   renderInstall();
 
   render(); renderGoogle(); setInterval(tick, 1000);
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Al volver a la app se busca una versión nueva y se carga sin perder nada: todo está guardado.
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    let fresh = false; const had = !!navigator.serviceWorker.controller;
+    const reload = () => { if (fresh && !G.busy && !document.querySelector('dialog[open]')) { fresh = false; location.reload(); } };
+    navigator.serviceWorker.addEventListener('controllerchange', () => { fresh = had; reload(); });
+    navigator.serviceWorker.register('sw.js').then(r => document.addEventListener('visibilitychange', () => { if (!document.hidden) { r.update().catch(() => {}); reload(); } })).catch(() => {});
+  }
 })();

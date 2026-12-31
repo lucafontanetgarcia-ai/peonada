@@ -6,6 +6,7 @@
   const INK = rgb('#14213d'), VIS = rgb('#ffd21f'), PALE = rgb('#f3f5f9'), WHITE = rgb('#ffffff'), MUTED = rgb('#50607c'), LINE = rgb('#d3dae5');
   const HOURS = { type: 'TIME', pattern: '[h]" h "mm" min"' }, EURO = { type: 'NUMBER', pattern: '#,##0.00" €"' }, INT = { type: 'NUMBER', pattern: '0' };
   const TIME = { type: 'TIME', pattern: 'hh:mm' }, DAY = { type: 'DATE', pattern: 'ddd d mmm' };
+  const DEV = 9, COLS = 15; // columna oculta del dispositivo y ancho de cada mes
   const FIELDS = 'userEnteredValue,userEnteredFormat', FIRST = 6; // las jornadas empiezan en la fila 7
 
   const range = (sheetId, r1, r2, c1, c2) => ({ sheetId, startRowIndex: r1, endRowIndex: r2, startColumnIndex: c1, endColumnIndex: c2 });
@@ -29,12 +30,14 @@
 
   const ownRows = (state, key, device) => C.summary(state, 'month', monthStart(key)).list.map(j => {
     const a = serial(j.start);
-    return [Math.floor(a), j.client, a, serial(j.end), Math.round(C.pauseMs(j) / C.MIN) / 1440, C.minutes(j) / 1440, j.rate / 100, C.pay(j) / 100, device];
+    return [Math.floor(a), j.client, j.project || '', a, serial(j.end), Math.round(C.pauseMs(j) / C.MIN) / 1440, C.minutes(j) / 1440, j.rate / 100, C.pay(j) / 100, device];
   });
   // Conserva lo que enviaron otros dispositivos y sustituye lo de este.
-  const mergeRows = (existing, own, device) => (existing || []).filter(r => r[8] && String(r[8]) !== device && typeof r[2] === 'number')
-    .map(r => r.map((v, i) => i === 1 || i === 8 ? String(v) : Number(v) || 0)) // por si alguien tocó una celda
-    .concat(own).sort((a, b) => a[2] - b[2]);
+  const mergeRows = (existing, own, device) => (existing || []).filter(r => r[DEV] && String(r[DEV]) !== device && typeof r[3] === 'number')
+    .map(r => r.map((v, i) => i === 1 || i === 2 || i === DEV ? String(v) : Number(v) || 0)) // por si alguien tocó una celda
+    .concat(own).sort((a, b) => a[3] - b[3]);
+  // values empieza en la fila 6 (cabecera). Las hojas antiguas no tenían la columna Proyecto: se añade vacía.
+  const parseTab = values => ({ current: values?.[0]?.[2] === 'Proyecto', rows: (values || []).slice(1).map(r => typeof r[2] === 'number' && Math.floor(r[2]) === r[0] ? [r[0], r[1], '', ...r.slice(2, 9)] : r) });
 
   function band(id, title, cols) {
     return [...merge(range(id, 0, 1, 0, cols)), height(id, 0, 64), height(id, 1, 6), height(id, 2, 30), height(id, 3, 44), height(id, 4, 14), height(id, 5, 34),
@@ -46,21 +49,23 @@
     ...items.flatMap((_, i) => [...merge(range(id, 2, 3, i * 2, i * 2 + 2)), ...merge(range(id, 3, 4, i * 2, i * 2 + 2))])];
 
   // sheet: propiedades actuales de la pestaña, o nada si hay que crearla.
-  function monthRequests(key, rows, sheet, titles = []) {
-    const id = key, need = Math.max(sheet?.gridProperties?.rowCount || 60, rows.length + FIRST + 10), out = [];
+  // current: la pestaña ya tiene las columnas de esta versión.
+  function monthRequests(key, rows, sheet, titles = [], current = !!sheet) {
+    const table = C.breakdown(rows.map(r => [r[1], r[2], r[6], r[8]])).flatMap(c => [[c.name, '', c.time, c.pay, true], ...c.projects.map(p => ['', p.name || 'Sin proyecto', p.time, p.pay, false])]);
+    const id = key, need = Math.max(sheet?.gridProperties?.rowCount || 60, Math.max(rows.length, table.length) + FIRST + 10), out = [];
     const title = titles.includes(monthTitle(key)) ? `${monthTitle(key)} (jornadas)` : monthTitle(key);
-    if (!sheet) out.push({ addSheet: { properties: { sheetId: id, title, gridProperties: { rowCount: need, columnCount: 13, frozenRowCount: 6, hideGridlines: true }, tabColorStyle: { rgbColor: VIS } } } },
-      ...band(id, monthTitle(key), 13), ...[110, 210, 80, 80, 110, 120, 100, 110, 80, 24, 210, 120, 110].map((w, i) => width(id, i, w)),
-      { updateDimensionProperties: { range: { sheetId: id, dimension: 'COLUMNS', startIndex: 8, endIndex: 9 }, properties: { hiddenByUser: true }, fields: 'hiddenByUser' } },
-      put(range(id, 5, 6, 0, 9), [head(['Día', 'Cliente', 'Entrada', 'Salida', 'Pausa', 'Horas', 'Tarifa/h', 'Importe', 'Dispositivo'], 2)]),
-      put(range(id, 5, 6, 10, 13), [head(['Por cliente', 'Horas', 'Importe'], 1)]));
-    else if (need > sheet.gridProperties.rowCount) out.push({ updateSheetProperties: { properties: { sheetId: id, gridProperties: { rowCount: need } }, fields: 'gridProperties.rowCount' } });
-    const by = new Map();
-    for (const r of rows) { const x = by.get(r[1]) || [0, 0]; by.set(r[1], [x[0] + r[5], x[1] + r[7]]); }
-    const nums = [DAY, null, TIME, TIME, HOURS, HOURS, EURO, EURO, null];
-    out.push(...kpis(id, [['Horas trabajadas', { formula: '=SUM(F7:F)' }, HOURS], ['Importe', { formula: '=SUM(H7:H)' }, EURO], ['Jornadas', { formula: '=COUNT(F7:F)' }, INT], ['Clientes', by.size, INT]]),
-      put(range(id, FIRST, need, 0, 9), rows.map((r, n) => r.map((v, i) => cell(v, n % 2 ? PALE : WHITE, { num: nums[i], align: i < 2 ? 'LEFT' : 'RIGHT', bold: i === 5, line: true })))),
-      put(range(id, FIRST, need, 10, 13), [...by].sort((a, b) => b[1][1] - a[1][1]).map(([n, [h, e]]) => [cell(n, WHITE, { line: true }), cell(h, WHITE, { num: HOURS, align: 'RIGHT', line: true }), cell(e, WHITE, { num: EURO, align: 'RIGHT', line: true })])));
+    if (!sheet) out.push({ addSheet: { properties: { sheetId: id, title, gridProperties: { rowCount: need, columnCount: COLS, frozenRowCount: 6, hideGridlines: true }, tabColorStyle: { rgbColor: VIS } } } });
+    else { const columnCount = Math.max(COLS, sheet.gridProperties.columnCount || 0);
+      if (need > sheet.gridProperties.rowCount || columnCount > sheet.gridProperties.columnCount) out.push({ updateSheetProperties: { properties: { sheetId: id, gridProperties: { rowCount: need, columnCount } }, fields: 'gridProperties.rowCount,gridProperties.columnCount' } }); }
+    const hide = (i, hiddenByUser) => ({ updateDimensionProperties: { range: { sheetId: id, dimension: 'COLUMNS', startIndex: i, endIndex: i + 1 }, properties: { hiddenByUser }, fields: 'hiddenByUser' } });
+    if (!sheet || !current) out.push(...band(id, monthTitle(key), COLS), hide(8, false), ...[110, 180, 180, 80, 80, 110, 120, 100, 110, 80, 24, 180, 180, 120, 110].map((w, i) => width(id, i, w)), hide(DEV, true),
+      put(range(id, 2, 4, 8, 9), [[cell('', PALE)], [cell('', PALE)]]), put(range(id, 5, need, 10, 11), []),
+      put(range(id, 5, 6, 0, 10), [head(['Día', 'Cliente', 'Proyecto', 'Entrada', 'Salida', 'Pausa', 'Horas', 'Tarifa/h', 'Importe', 'Dispositivo'], 3)]),
+      put(range(id, 5, 6, 11, COLS), [head(['Total por cliente', 'Proyecto', 'Horas', 'Importe'], 2)]));
+    const nums = [DAY, null, null, TIME, TIME, HOURS, HOURS, EURO, EURO, null];
+    out.push(...kpis(id, [['Horas trabajadas', { formula: '=SUM(G7:G)' }, HOURS], ['Importe', { formula: '=SUM(I7:I)' }, EURO], ['Jornadas', { formula: '=COUNT(G7:G)' }, INT], ['Clientes', table.filter(t => t[4]).length, INT]]),
+      put(range(id, FIRST, need, 0, 10), rows.map((r, n) => r.map((v, i) => cell(v, n % 2 ? PALE : WHITE, { num: nums[i], align: i < 3 ? 'LEFT' : 'RIGHT', bold: i === 6, line: true })))),
+      put(range(id, FIRST, need, 11, COLS), table.map(([c, p, h, e, bold]) => { const bg = bold ? PALE : WHITE, o = { line: true, bold }; return [cell(c, bg, o), cell(p, bg, o), cell(h, bg, { ...o, num: HOURS, align: 'RIGHT' }), cell(e, bg, { ...o, num: EURO, align: 'RIGHT' })]; })));
     return out;
   }
 
@@ -89,6 +94,6 @@
   }
   const localeRequest = tz => ({ updateSpreadsheetProperties: { properties: { locale: 'es_ES', timeZone: tz }, fields: 'locale,timeZone' } });
 
-  root.Sheets = { ownRows, mergeRows, monthRequests, homeRequests, localeRequest, monthKey, monthTitle, isMonth, serial };
+  root.Sheets = { ownRows, mergeRows, parseTab, monthRequests, homeRequests, localeRequest, monthKey, monthTitle, isMonth, serial };
   if (typeof module !== 'undefined') module.exports = root.Sheets;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
