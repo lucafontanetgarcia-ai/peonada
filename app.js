@@ -69,7 +69,7 @@
     $('strip').replaceChildren(...(a ? [strip(a, now)] : []));
     const d = C.summary(state, 'day', now), here = a && a.start >= d.from && a.start < d.to;
     $('today').textContent = C.duration(d.minutes + (here ? C.minutes(a, now) : 0));
-    document.title = a ? `${$('timer').textContent} Cobrahoras` : 'Cobrahoras';
+    document.title = a ? `${$('timer').textContent} Tempsfull` : 'Tempsfull';
     if (rendered !== new Date(now).toDateString()) renderSummary();
   }
 
@@ -285,7 +285,7 @@
   let installer = null;
   const renderInstall = () => { $('install').hidden = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true || !(installer || ios); };
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; renderInstall(); });
-  addEventListener('appinstalled', () => { installer = null; renderInstall(); toast('Cobrahoras instalada. Ábrela desde su icono.'); });
+  addEventListener('appinstalled', () => { installer = null; renderInstall(); toast('Tempsfull instalada. Ábrela desde su icono.'); });
   $('install').addEventListener('click', () => {
     if (!installer) return $('install-dialog').showModal();
     installer.prompt(); installer = null; renderInstall();
