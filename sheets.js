@@ -64,20 +64,22 @@
     return out;
   }
 
-  // empty: aún no hay horas; se fija la escala de 0 a 8 h porque Google mostraría valores negativos.
+  // empty: aún no hay horas; se quita el gráfico porque Google mostraría una escala negativa.
   // months: [{ sheetId, title }]. La portada enlaza con cada mes mediante fórmulas.
   function homeRequests(months, home, empty) {
     const id = 0, out = [], list = months.filter(m => isMonth(m.sheetId)).sort((a, b) => a.sheetId - b.sheetId), end = FIRST + Math.max(1, list.length);
-    const need = Math.max(home?.properties?.gridProperties?.rowCount || 0, 60, end + 10), old = home?.charts?.some(c => c.chartId === 1);
+    const need = Math.max(home?.properties?.gridProperties?.rowCount || 0, 60, end + 10), chart = home?.charts?.some(c => c.chartId === 1), ready = chart || home?.properties?.gridProperties?.hideGridlines;
     const src = c => ({ sourceRange: { sources: [range(id, 5, end, c, c + 1)] } });
-    const spec = { title: 'Horas por mes', fontName: 'Roboto', titleTextFormat: { bold: true, fontSize: 14, foregroundColorStyle: { rgbColor: INK } }, basicChart: { chartType: 'COLUMN', legendPosition: 'NO_LEGEND', headerCount: 1, axis: [{ position: 'LEFT_AXIS', viewWindowOptions: { viewWindowMode: 'EXPLICIT', viewWindowMin: 0, ...(empty && { viewWindowMax: 8 / 24 }) } }],
+    const spec = { title: 'Horas por mes', fontName: 'Roboto', titleTextFormat: { bold: true, fontSize: 14, foregroundColorStyle: { rgbColor: INK } }, basicChart: { chartType: 'COLUMN', legendPosition: 'NO_LEGEND', headerCount: 1, axis: [{ position: 'LEFT_AXIS', viewWindowOptions: { viewWindowMode: 'EXPLICIT', viewWindowMin: 0 } }],
       domains: [{ domain: src(0) }], series: [{ series: src(2), targetAxis: 'LEFT_AXIS', colorStyle: { rgbColor: INK } }] } };
     if (!home) out.push({ addSheet: { properties: { sheetId: id, title: 'Resumen', index: 0 } } });
-    if (!old) out.push({ updateSheetProperties: { properties: { sheetId: id, title: 'Resumen', gridProperties: { rowCount: need, columnCount: 12, frozenRowCount: 2, hideGridlines: true }, tabColorStyle: { rgbColor: INK } },
+    if (!ready) out.push({ updateSheetProperties: { properties: { sheetId: id, title: 'Resumen', gridProperties: { rowCount: need, columnCount: 12, frozenRowCount: 2, hideGridlines: true }, tabColorStyle: { rgbColor: INK } },
       fields: 'title,gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount,gridProperties.hideGridlines,tabColorStyle' } },
       ...band(id, 'Mis jornadas', 12), ...[170, 100, 140, 130, 90, 90, 90, 90, 90, 90, 90, 90].map((w, i) => width(id, i, w)),
-      put(range(id, 5, 6, 0, 4), [head(['Mes', 'Jornadas', 'Horas', 'Importe'], 1)]),
-      { addChart: { chart: { chartId: 1, spec, position: { overlayPosition: { anchorCell: { sheetId: id, rowIndex: 5, columnIndex: 5 }, widthPixels: 600, heightPixels: 320 } } } } });
+      put(range(id, 5, 6, 0, 4), [head(['Mes', 'Jornadas', 'Horas', 'Importe'], 1)]));
+    else if (need > home.properties.gridProperties.rowCount) out.push({ updateSheetProperties: { properties: { sheetId: id, gridProperties: { rowCount: need } }, fields: 'gridProperties.rowCount' } });
+    if (empty) { if (chart) out.push({ deleteEmbeddedObject: { objectId: 1 } }); }
+    else if (!chart) out.push({ addChart: { chart: { chartId: 1, spec, position: { overlayPosition: { anchorCell: { sheetId: id, rowIndex: 5, columnIndex: 5 }, widthPixels: 600, heightPixels: 320 } } } } });
     else out.push({ updateChartSpec: { chartId: 1, spec } });
     const ref = (m, a1) => ({ formula: `='${m.title.replace(/'/g, "''")}'!${a1}` });
     out.push(...kpis(id, [['Horas en total', { formula: '=SUM(C7:C)' }, HOURS], ['Importe en total', { formula: '=SUM(D7:D)' }, EURO]]),
