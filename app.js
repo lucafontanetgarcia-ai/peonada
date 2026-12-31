@@ -52,6 +52,7 @@
     return el('div', 'strip', bar, el('div', 'ends', el('span', '', hhmm(j.start)), el('span', '', pause ? `Pausa: ${C.duration(pause)}` : ''), el('span', '', j.end ? hhmm(end) : 'ahora')));
   }
 
+  const NEW = '+'; // opción «Nuevo proyecto» del desplegable
   const projectsOf = clientId => state.projects.filter(p => p.clientId === clientId && !p.archived);
   const chosen = () => { const c = state.clients.find(x => x.id === $('client').value); return { c, p: c && projectsOf(c.id).find(p => p.id === c.project) }; };
   function options(select, list, extra) {
@@ -81,9 +82,9 @@
     $('setup').hidden = !!a;
     $('client').parentElement.hidden = $('rate').parentElement.hidden = $('edit-client').hidden = !clients.length;
     options($('client'), clientList()); $('client').value = sel?.id ?? '';
-    const { p } = chosen(), projects = sel ? projectsOf(sel.id) : [];
-    options($('project'), projectList(sel?.id)); $('project').value = p?.id ?? '';
-    $('project').parentElement.hidden = !projects.length; $('setup').classList.toggle('projects', !!projects.length);
+    const { p } = chosen();
+    options($('project'), [...projectList(sel?.id), [NEW, '+ Nuevo proyecto…']]); $('project').value = p?.id ?? '';
+    $('project').parentElement.hidden = !sel; $('setup').classList.toggle('projects', !!sel);
     $('add-project').hidden = !sel; $('edit-project').hidden = !p;
     if (document.activeElement !== $('rate')) { $('rate').value = sel ? C.dec((p?.rate ?? sel.rate) / 100) : ''; $('rate-error').textContent = ''; }
     $('start').hidden = !!a || !clients.length; $('pause').hidden = $('finish').hidden = !a;
@@ -141,7 +142,9 @@
   }
   $('rate').addEventListener('change', saveRate);
   $('client').addEventListener('change', e => { const id = e.target.value; attempt(() => commit(s => ({ ...s, selected: id }))); });
-  $('project').addEventListener('change', e => { const id = e.target.value, c = $('client').value; attempt(() => commit(s => C.selectProject(s, c, id))); });
+  $('project').addEventListener('change', e => { const id = e.target.value, c = $('client').value;
+    if (id === NEW) { e.target.value = chosen().p?.id ?? ''; return openProject(); }
+    attempt(() => commit(s => C.selectProject(s, c, id))); });
   $('start').addEventListener('click', () => {
     const now = Date.now(), id = $('client').value, project = $('project').value;
     if (!saveRate()) return $('rate').focus();
